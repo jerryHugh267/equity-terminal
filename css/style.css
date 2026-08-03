@@ -129,9 +129,10 @@ body{
 
 /* ===== 错误 ===== */
 .error-box{
-  max-width:660px;margin:0 auto 30px;padding:17px 21px;display:flex;gap:14px;
+  max-width:660px;margin:0 auto 30px;padding:17px 21px;gap:14px;
   background:rgba(255,77,94,.07);border:1px solid rgba(255,77,94,.3);border-radius:10px;
 }
+.error-box:not([hidden]){display:flex}
 .error-icon{color:var(--up);font-size:19px}
 .error-title{font-weight:700;margin-bottom:3px}
 .error-msg{color:var(--txt-2);font-size:13px}

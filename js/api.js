@@ -239,23 +239,34 @@
     });
   }
 
-  /** 日 K 线（前复权）。优先尝试腾讯 ifzq.gtimg.cn（JSONP），失败不阻断 */
+  /**
+   * 日 K 线（前复权）。原腾讯 ifzq.gtimg.cn 的 fqkline 接口在浏览器端返回裸 JSON
+   * （不包裹 JSONP 回调），导致回调永不触发、必然超时。改用东方财富 push2his
+   * （支持 cb 回调包裹，实测稳定），取前复权日K（约 260 个交易日）。
+   * 字段顺序：f51日期 f52开 f53收 f54高 f55低 f56成交量
+   */
   function kline(secid, limit) {
-    const symbol = toTencentSymbol(secid);
     limit = limit || 260;
-    const url = 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get'
-      + '?param=' + symbol + ',day,,,' + limit + ',qfq';
-    return jsonp(url, 'cb', 12000).then(function (res) {
-      const arr = res && res.data && res.data[symbol] && res.data[symbol].qfqday;
-      if (!arr || !arr.length) throw new Error('腾讯K线无数据');
-      return arr.map(function (p) {
+    const url = 'https://push2his.eastmoney.com/api/qt/stock/kline/get'
+      + '?secid=' + secid
+      + '&fields1=f1,f2,f3,f4,f5,f6'
+      + '&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61'
+      + '&klt=101&fqt=1&beg=0&end=20500101&lmt=' + limit;
+    return jsonp(url, 'cb', 20000).then(function (res) {
+      const d = res && res.data;
+      const rows = d && d.klines;
+      if (!rows || !rows.length) throw new Error('K线无数据');
+      return rows.map(function (row) {
+        const p = String(row).split(',');
         return {
-          date: p[0], open: Number(p[1]), close: Number(p[2]),
-          low: Number(p[3]), high: Number(p[4]), volume: Number(p[5] || p[6])
+          date: p[0],
+          open: Number(p[1]), close: Number(p[2]),
+          high: Number(p[3]), low: Number(p[4]),
+          volume: Number(p[5])
         };
       });
     }).catch(function () {
-      // 若腾讯K线JSONP失败，返回空数组，技术面将自动降级
+      // 任何失败都降级为空数组，技术面将如实标注「K线数据不足」
       return [];
     });
   }
@@ -344,7 +355,7 @@
     const url = 'https://np-anotice-stock.eastmoney.com/api/security/ann'
       + '?page_size=' + (size || 20) + '&page_index=1&ann_type=A&client_source=web'
       + '&stock_list=' + code;
-    return jsonp(url, 'cb', 15000).then(function (res) {
+    return jsonp(url, 'cb', 20000).then(function (res) {
       const list = (res && res.data && res.data.list) || [];
       return list.map(function (a) {
         return {
@@ -368,7 +379,7 @@
       + '?code=' + code + '&industryCode=*&industry=*&rating=&ratingChange='
       + '&beginTime=' + fmt(begin) + '&endTime=' + fmt(end)
       + '&pageNo=1&pageSize=40&qType=0&p=1&pageNumber=1';
-    return jsonp(url, 'cb', 15000).then(function (res) {
+    return jsonp(url, 'cb', 20000).then(function (res) {
       const rows = (res && res.data) || [];
       if (!rows.length) return null;
       const dist = { buy: 0, add: 0, neutral: 0, reduce: 0, other: 0 };

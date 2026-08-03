@@ -211,7 +211,7 @@
         finance: '东方财富 · datacenter-web /RPT_F10_FINANCE_MAINFINADATA',
         composition: '东方财富 · datacenter-web /RPT_F10_FN_MAINOP',
         valuation: '东方财富 · datacenter-web /RPT_VALUEANALYSIS_DET',
-        kline: '腾讯行情 · web.ifzq.gtimg.cn /fqkline/get（前复权）',
+        kline: '东方财富 · push2his /api/qt/stock/kline/get（前复权）',
         fundFlow: '主力资金（降级链：新浪财经 → 东方财富）',
         announcements: '东方财富 · np-anotice-stock /security/ann',
         research: '东方财富 · reportapi /report/list'
@@ -242,6 +242,7 @@
 
       setTimeout(function () {
         try {
+          errBox.hidden = true;   // 防御：成功渲染时确保错误提示已隐藏
           const res = Analyzer.run(raw);
           result.innerHTML = Render.all(res, raw, t0);
           ctx = { secid: secid, raw: raw, res: res };
