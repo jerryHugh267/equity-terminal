@@ -355,8 +355,10 @@
       if (research.latest && research.latest.length) {
         h += '<div class="block"><div class="block-title">最新研报</div>'
           + research.latest.map(function (r) {
+            const t = (r.url ? '<a href="' + esc(r.url) + '" target="_blank" rel="noopener">'
+              + esc(r.title) + '</a>' : esc(r.title));
             return '<div class="news-item"><span class="news-date">' + esc(r.date)
-              + '</span><span class="news-title">' + esc(r.title)
+              + '</span><span class="news-title">' + t
               + '　<span style="color:#5d6d80">— ' + esc(r.org) + '</span></span>'
               + '<span class="news-date" style="color:#f5b301">' + esc(r.rating) + '</span></div>';
           }).join('') + '</div>';

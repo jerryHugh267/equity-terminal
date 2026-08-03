@@ -14,9 +14,10 @@
     cbParam = cbParam || 'cb';
     timeout = timeout || 15000;
     return new Promise(function (resolve, reject) {
-      const fn = 'jp_' + Date.now().toString(36) + '_' + (_seq++);
+      const fn = 'jp' + Date.now().toString(36) + (_seq++);
       const script = document.createElement('script');
       let timer = null;
+      let called = false;
 
       function cleanup() {
         clearTimeout(timer);
@@ -24,10 +25,19 @@
         if (script.parentNode) script.parentNode.removeChild(script);
       }
 
-      global[fn] = function (data) { cleanup(); resolve(data); };
+      global[fn] = function (data) { called = true; cleanup(); resolve(data); };
 
-      timer = setTimeout(function () { cleanup(); reject(new Error('请求超时')); }, timeout);
+      timer = setTimeout(function () {
+        if (called) return;
+        cleanup(); reject(new Error('请求超时'));
+      }, timeout);
       script.onerror = function () { cleanup(); reject(new Error('网络请求失败')); };
+      // 兜底：部分接口返回 200 但 body 非合法回调（如 "Wrong callback Function"），
+      // 脚本加载成功却永不触发回调；用 onload 命中后立即报错，避免空等整段超时。
+      script.onload = function () {
+        if (called) return;
+        cleanup(); reject(new Error('接口未返回合法回调（疑似参数被服务端拒绝）'));
+      };
       script.src = url + (url.indexOf('?') > -1 ? '&' : '?') + cbParam + '=' + fn;
       document.head.appendChild(script);
     });
@@ -379,7 +389,7 @@
       + '?code=' + code + '&industryCode=*&industry=*&rating=&ratingChange='
       + '&beginTime=' + fmt(begin) + '&endTime=' + fmt(end)
       + '&pageNo=1&pageSize=40&qType=0&p=1&pageNumber=1';
-    return jsonp(url, 'cb', 20000).then(function (res) {
+    return jsonp(url, 'cb', 12000).then(function (res) {
       const rows = (res && res.data) || [];
       if (!rows.length) return null;
       const dist = { buy: 0, add: 0, neutral: 0, reduce: 0, other: 0 };
@@ -406,7 +416,8 @@
             date: (r.publishDate || '').slice(0, 10),
             org: r.orgSName || '',
             title: r.title || '',
-            rating: r.emRatingName || ''
+            rating: r.emRatingName || '',
+            url: r.infoCode ? ('https://data.eastmoney.com/report/info/' + r.infoCode + '.html') : ''
           };
         })
       };
