@@ -327,3 +327,41 @@ tbody tr:last-child td{border-bottom:none}
 .lg-dot{width:9px;height:3px;border-radius:2px}
 svg{display:block;width:100%;height:auto;overflow:visible}
 .na-tip{color:var(--txt-3);font-size:12px;font-style:italic;padding:9px 0}
+
+/* ===== Tab 切换（独立入口） ===== */
+.tabbar{display:flex;gap:8px;justify-content:center;padding:12px 26px;
+  border-bottom:1px solid var(--line);background:rgba(8,11,16,.55);position:sticky;top:54px;z-index:90}
+.tab{background:var(--panel);border:1px solid var(--line);color:var(--txt-2);
+  font-size:13px;font-family:var(--sans);padding:8px 22px;border-radius:8px;cursor:pointer;transition:.2s}
+.tab:hover{border-color:var(--line-2);color:var(--txt)}
+.tab.active{background:linear-gradient(135deg,var(--cyan),#0090c4);color:#00171f;border-color:transparent;font-weight:700}
+.cmp-hero{padding-top:42px;padding-bottom:30px}
+
+/* 对比头部卡片 */
+.cmp-heads{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:18px}
+.cmp-hcard{background:linear-gradient(135deg,var(--panel),var(--panel-2));border:1px solid var(--line-2);
+  border-radius:12px;padding:18px}
+.cmp-hname{font-size:19px;font-weight:700}
+.cmp-hcode{font-family:var(--mono);font-size:11px;color:var(--txt-3);margin:3px 0 10px}
+.cmp-hprice{font-family:var(--mono);font-size:27px;font-weight:700;line-height:1}
+.cmp-hchg{font-family:var(--mono);font-size:13px;margin-top:5px}
+
+/* 对比表：首列冻结 + 颜色高亮 */
+.cmp-table th:first-child,.cmp-table td:first-child{position:sticky;left:0;background:var(--panel);z-index:1}
+.cmp-table td:first-child{font-family:var(--sans);color:var(--txt-2)}
+.cmp-good{color:var(--down);font-weight:700}
+.cmp-bad{color:var(--up);font-weight:700}
+
+/* 图表区：雷达 + 并排柱状 */
+.cmp-radar{max-width:380px;margin:0 auto}
+.cmp-bars{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px;margin-top:16px}
+.cmp-barbox{background:var(--bg-2);border:1px solid var(--line);border-radius:9px;padding:12px}
+.cmp-bar-title{font-size:12px;color:var(--txt-2);margin-bottom:4px;text-align:center;font-family:var(--mono)}
+
+/* 结论卡网格 */
+.cmp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.cmp-card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;overflow:hidden}
+.cmp-card-name{font-size:15px;font-weight:700;margin-bottom:12px}
+.cmp-card-code{font-family:var(--mono);font-size:12px;color:var(--txt-3);font-weight:400;margin-left:6px}
+.cmp-card .verdict{margin-bottom:14px}
+.cmp-card .panel{margin-bottom:0;border:none;padding:0;background:none}

@@ -286,10 +286,112 @@
   }
   function clampN(v) { return Math.max(0, Math.min(100, v)); }
 
+  /* ---------- 5b. 多股雷达（同维度叠加） ---------- */
+  function radarMulti(stocks) {
+    if (!stocks || !stocks.length) return '<p class="na-tip">暂无可对比标的</p>';
+    const axes = stocks[0].parts.filter(function (p) { return p.v !== null && p.v !== undefined; });
+    if (axes.length < 3) return '<p class="na-tip">评分维度不足，无法绘制雷达图</p>';
+    const W = 340, H = 340, cx = W / 2, cy = H / 2, R0 = 110;
+    let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
+    function pt(i, r) {
+      const a = -Math.PI / 2 + Math.PI * 2 * i / axes.length;
+      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+    }
+    [0.25, 0.5, 0.75, 1].forEach(function (k) {
+      let d = '';
+      for (let i = 0; i < axes.length; i++) {
+        const p = pt(i, R0 * k);
+        d += (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1);
+      }
+      s += '<path d="' + d + ' Z" fill="none" stroke="' + C.grid + '" stroke-width="1"/>';
+    });
+    for (let i = 0; i < axes.length; i++) {
+      const p = pt(i, R0);
+      s += '<line x1="' + cx + '" y1="' + cy + '" x2="' + p[0].toFixed(1) + '" y2="' + p[1].toFixed(1) + '" stroke="' + C.grid + '"/>';
+      const lp = pt(i, R0 + 26);
+      s += '<text x="' + lp[0].toFixed(1) + '" y="' + (lp[1] + 3.5).toFixed(1) + '" fill="' + C.txt
+        + '" font-size="11" text-anchor="middle">' + esc(axes[i].k) + '</text>';
+    }
+    stocks.forEach(function (st) {
+      const map = {};
+      st.parts.forEach(function (p) { map[p.k] = p.v; });
+      let d = '';
+      axes.forEach(function (ax, i) {
+        const v = map[ax.k];
+        const q = pt(i, R0 * clampN(v == null ? 0 : v) / 100);
+        d += (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1);
+      });
+      s += '<path d="' + d + ' Z" fill="' + st.color + '" fill-opacity=".14" stroke="' + st.color
+        + '" stroke-width="2"/>';
+      axes.forEach(function (ax, i) {
+        const v = map[ax.k];
+        const q = pt(i, R0 * clampN(v == null ? 0 : v) / 100);
+        s += '<circle cx="' + q[0].toFixed(1) + '" cy="' + q[1].toFixed(1) + '" r="3" fill="' + st.color + '"/>';
+      });
+    });
+    s += '</svg>';
+    return s;
+  }
+
+  /* ---------- 6. 对比柱状图（单指标，N 只并排） ---------- */
+  function cmpBars(label, items) {
+    const vals = items.map(function (it) { return it.value; })
+      .filter(function (v) { return v !== null && v !== undefined && !isNaN(v); });
+    if (!vals.length) return '<p class="na-tip">数据不足</p>';
+    const W = 300, H = 220, P = { t: 22, r: 14, b: 40, l: 14 };
+    const iw = W - P.l - P.r, ih = H - P.t - P.b;
+    let mn = Math.min.apply(null, [0].concat(vals)), mx = Math.max.apply(null, vals);
+    if (mx === mn) mx = mn + 1;
+    const span = mx - mn || 1;
+    const n = items.length;
+    const slot = iw / n, bw = Math.min(54, slot * 0.5);
+    const Y = function (v) { return P.t + (mx - v) / span * ih; };
+    const baseY = Y(mn);
+    let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
+    s += '<line x1="' + P.l + '" y1="' + baseY.toFixed(1) + '" x2="' + (W - P.r) + '" y2="' + baseY.toFixed(1)
+      + '" stroke="' + C.axis + '" stroke-width="1"/>';
+    items.forEach(function (it, i) {
+      const cx = P.l + slot * i + slot / 2;
+      const x = cx - bw / 2;
+      if (it.value === null || it.value === undefined || isNaN(it.value)) {
+        s += '<text x="' + cx + '" y="' + (baseY - 6) + '" fill="' + C.txt + '" font-size="10" text-anchor="middle">—</text>';
+      } else {
+        const y = Y(it.value);
+        const h = baseY - y;
+        s += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1)
+          + '" height="' + Math.max(0, h).toFixed(1) + '" fill="' + it.color + '" rx="3" opacity=".88"/>';
+        s += '<text x="' + cx + '" y="' + (y - 6).toFixed(1) + '" fill="' + it.color
+          + '" font-size="10.5" text-anchor="middle" font-family="monospace">'
+          + esc(it.display != null ? it.display : it.value) + '</text>';
+      }
+      const nm = it.name && it.name.length > 5 ? it.name.slice(0, 5) : it.name;
+      s += '<text x="' + cx + '" y="' + (H - 14) + '" fill="' + it.color + '" font-size="10" text-anchor="middle">'
+        + esc(nm || '') + '</text>';
+    });
+    s += '</svg>';
+    return s;
+  }
+
+  /* ---------- 7. 涨跌幅对比（红涨绿跌，沿用 A 股习惯） ---------- */
+  function chgBars(stocks) {
+    const items = stocks.map(function (st) {
+      return {
+        name: st.name,
+        color: st.chgPct > 0 ? C.up : st.chgPct < 0 ? C.down : C.txt,
+        value: st.chgPct,
+        display: (st.chgPct > 0 ? '+' : '') + Number(st.chgPct).toFixed(2) + '%'
+      };
+    });
+    return cmpBars('涨跌幅', items);
+  }
+
   global.Charts = {
     revenue: revenueChart,
     pe: peChart,
     price: priceChart,
-    radar: radarChart
+    radar: radarChart,
+    radarMulti: radarMulti,
+    cmpBars: cmpBars,
+    chgBars: chgBars
   };
 })(window);

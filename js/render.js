@@ -469,6 +469,12 @@
     all: renderAll,
     head: head,                 // 供「刷新行情」局部重绘头部
     capitalBody: capitalBody,   // 供「刷新行情」局部重绘资金面
-    capitalNote: capitalNote
+    capitalNote: capitalNote,
+    // 以下为对比模块追加导出（不改动单股分析既有逻辑）：
+    esc: esc, cls: cls, sign: sign, money: money, pct: pct, safe: safe,
+    panel: panel, mt: mt,
+    verdict: verdict,           // 复用单股「一句话结论」卡片
+    risks: risks,               // 复用单股「风险清单」
+    disclaimer: disclaimer      // 复用单股「免责声明」
   };
 })(window);
