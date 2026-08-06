@@ -43,6 +43,19 @@
     });
   }
 
+  /** JSONP 带重试：东财研报/公告接口偶发返回非回调内容（疑似反爬/限流），
+   *  单次失败率高；失败后短间隔重试可显著提升命中率，且不影响其他接口。 */
+  function jsonpR(url, cbParam, timeout, retries) {
+    retries = retries || 1;
+    function attempt(n) {
+      return jsonp(url, cbParam, timeout).catch(function (e) {
+        if (n <= 0) throw e;
+        return new Promise(function (res) { setTimeout(res, 400); }).then(function () { return attempt(n - 1); });
+      });
+    }
+    return attempt(retries);
+  }
+
   /* ---------- 各接口封装 ---------- */
 
   const EM_TOKEN = 'D43BF722C8E33BDC906FB84D85E326E8';
@@ -365,7 +378,7 @@
     const url = 'https://np-anotice-stock.eastmoney.com/api/security/ann'
       + '?page_size=' + (size || 20) + '&page_index=1&ann_type=A&client_source=web'
       + '&stock_list=' + code;
-    return jsonp(url, 'cb', 20000).then(function (res) {
+    return jsonpR(url, 'cb', 20000, 1).then(function (res) {
       const list = (res && res.data && res.data.list) || [];
       return list.map(function (a) {
         return {
@@ -389,7 +402,7 @@
       + '?code=' + code + '&industryCode=*&industry=*&rating=&ratingChange='
       + '&beginTime=' + fmt(begin) + '&endTime=' + fmt(end)
       + '&pageNo=1&pageSize=40&qType=0&p=1&pageNumber=1';
-    return jsonp(url, 'cb', 12000).then(function (res) {
+    return jsonpR(url, 'cb', 15000, 1).then(function (res) {
       const rows = (res && res.data) || [];
       if (!rows.length) return null;
       const dist = { buy: 0, add: 0, neutral: 0, reduce: 0, other: 0 };
