@@ -107,7 +107,7 @@
   }
 
   /* ---------- 评分卡 ---------- */
-  function scoreCard(sum) {
+  function scoreCard(sum, note) {
     const bars = sum.parts.map(function (p) {
       const v = p.v === null || p.v === undefined ? 0 : p.v;
       const col = scColor(p.v);
@@ -119,7 +119,8 @@
         + (p.v === null ? '—' : v) + '</span></div>';
     }).join('');
     const radar = Charts.radar(sum.parts);
-    return panel('03', '多维评分卡', '权重：基本面42% 估值23% 技术15% 资金10% 风险10%',
+    const noteTxt = note || '权重：基本面42% 估值23% 技术15% 资金10% 风险10%';
+    return panel('03', '多维评分卡', noteTxt,
       '<div class="score-layout"><div>' + radar + '</div>'
       + '<div class="sb-bars score-bars">' + bars + '</div></div>');
   }
@@ -433,6 +434,146 @@
       + '亦不构成任何形式的买卖指令。使用者据此操作，风险自担。</div></section>';
   }
 
+  /* =================== ETF 渲染（场内交易型开放式指数基金） =================== */
+  /* 复用 render.js 内既有：verdict / scoreCard / panel / mt / technical / capital
+     / news / risks / conditions / sources / disclaimer / esc / cls / sign / money / pct / safe */
+
+  function etfHead(q, profile, stamp) {
+    const c = cls(q.chgPct);
+    const premium = (q && q.price != null && profile && profile.nav != null)
+      ? (q.price - profile.nav) / profile.nav * 100 : null;
+    const m = [
+      ['基金规模', profile && profile.scale != null ? safe(profile.scale) + '亿' : '未获取'],
+      ['折溢价率', premium != null ? (premium >= 0 ? '+' : '') + safe(premium) + '%' : '未获取'],
+      ['跟踪指数', profile && profile.trackIndex ? profile.trackIndex : '未获取'],
+      ['基金经理', profile && profile.manager ? profile.manager : '未获取'],
+      ['单位净值', profile && profile.nav != null ? safe(profile.nav) : '未获取'],
+      ['成交额', money(q.amount)],
+      ['换手率', pct(q.turnover)],
+      ['振幅', pct(q.amplitude)]
+    ];
+    const tick = q.tickTime
+      ? '行情时间 <b id="tickTime">' + esc(q.tickTime) + '</b>'
+      : '行情时间 <b id="tickTime">' + esc(stamp || '') + '</b>';
+    return '<div class="stock-head" id="stockHead"><div class="sh-top"><div>'
+      + '<div class="sh-name">' + esc(q.name) + '</div>'
+      + '<div class="sh-code">' + esc(q.code)
+      + (profile && profile.trackIndex ? ' · 跟踪' + esc(profile.trackIndex) : '')
+      + '</div></div><div class="sh-price-wrap">'
+      + '<div class="sh-price ' + c + '">' + safe(q.price) + '</div>'
+      + '<div class="sh-chg ' + c + '">' + sign(q.chg) + '　' + sign(q.chgPct) + '%</div>'
+      + '<div class="sh-tick">' + tick
+      + '<button type="button" class="refresh-btn" id="refreshQuote">'
+      + '<span class="refresh-icon">⟳</span>'
+      + '<span class="refresh-label">刷新行情</span>'
+      + '</button>'
+      + '</div>'
+      + '</div></div><div class="metrics-grid">'
+      + m.map(function (x) {
+        return '<div class="metric"><div class="metric-label">' + esc(x[0])
+          + '</div><div class="metric-value">' + x[1] + '</div></div>';
+      }).join('')
+      + '</div></div>';
+  }
+
+  function fundamentalETF(f) {
+    let h = '';
+
+    // 基金概况
+    h += '<div class="block"><div class="block-title">基金概况</div><div class="block-body">';
+    const bits = [];
+    if (f.fname) bits.push('基金名称：<b>' + esc(f.fname) + '</b>');
+    if (f.trackIndex) bits.push('跟踪指数：<b>' + esc(f.trackIndex) + '</b>');
+    if (f.manager) bits.push('基金经理：<b>' + esc(f.manager) + '</b>'
+      + (f.mgrTenure ? ('（任职 ' + esc(f.mgrTenure) + '）') : ''));
+    if (f.mgrScale != null) bits.push('在管规模：<b>' + safe(f.mgrScale) + '亿</b>');
+    h += bits.length ? bits.join('；') + '。' : '基金资料数据未获取。';
+    h += '</div></div>';
+
+    // 关键指标
+    h += '<div class="metrics-grid" style="margin-bottom:18px">'
+      + mt('基金规模', f.scale != null ? safe(f.scale) + '亿' : '未获取')
+      + mt('规模季环比', f.scaleMom != null
+        ? (function () { const v = parseFloat(String(f.scaleMom).replace('%', '')); return (v >= 0 ? '+' : '') + safe(v) + '%'; })()
+        : '未获取')
+      + mt('单位净值', f.nav != null ? safe(f.nav) : '未获取')
+      + mt('折溢价率', f.premium != null ? (f.premium >= 0 ? '+' : '') + safe(f.premium) + '%' : '未获取')
+      + mt('跟踪误差控制', f.trackScore != null ? safe(f.trackScore) + ' 分' : '未获取')
+      + mt('股票占净比', f.stockPct != null ? pct(f.stockPct) : '未获取')
+      + '</div>';
+
+    // 净值走势
+    if (f.navSeries && f.navSeries.length >= 2) {
+      h += '<div class="block"><div class="block-title">单位净值走势（近120个交易日）</div>'
+        + Charts.nav(f.navSeries) + '</div>';
+    }
+
+    // 评分明细
+    if (f.items && f.items.length) {
+      h += '<div class="block"><div class="block-title">基本盘评分明细（'
+        + (f.score === null ? '—' : f.score) + '/100）</div>'
+        + '<div class="tbl-wrap"><table><thead><tr><th>维度</th><th>数值</th><th>得分</th>'
+        + '<th style="text-align:left">判断依据</th></tr></thead><tbody>'
+        + f.items.map(function (x) {
+          return '<tr><td>' + esc(x.k) + '</td><td>' + esc(x.v) + '</td><td>'
+            + x.got + '/' + x.full + '</td><td style="text-align:left;font-family:inherit;color:#93a4b8">'
+            + esc(x.c) + '</td></tr>';
+        }).join('') + '</tbody></table></div></div>';
+    }
+    return panel('04', '基本盘拆解（核心）', '数据源：东方财富基金全景(pingzhongdata)', h);
+  }
+
+  function valuationETF(v, q, profile) {
+    let h = '';
+    const nav = profile && profile.nav != null ? profile.nav : null;
+    if (v.premium === null) {
+      h += '<p class="na-tip">折溢价数据未获取，无法评估场内价格相对净值的偏离</p>';
+    } else {
+      const a = Math.abs(v.premium);
+      h += '<div class="metrics-grid" style="margin-bottom:18px">'
+        + mt('场内价格', q.price != null ? safe(q.price) : '未获取')
+        + mt('单位净值', nav != null ? safe(nav) : '未获取')
+        + mt('折溢价率', (v.premium >= 0 ? '+' : '') + safe(v.premium) + '%')
+        + mt('溢价水平', esc(v.level || ''))
+        + mt('估值评分', v.score == null ? '—' : v.score)
+        + '</div>';
+      h += '<div class="block"><div class="block-title">估值结论</div><div class="block-body">';
+      if (v.premium > 0) {
+        h += '场内价格较单位净值 <b>溢价 ' + safe(v.premium) + '%</b>。溢价越高，价格向净值回归的回撤风险越大——'
+          + (v.premium > 5 ? '当前溢价已处于偏高水平，追高买入需格外谨慎。'
+            : '当前溢价幅度温和，但仍需关注其收敛。');
+      } else if (v.premium < 0) {
+        h += '场内价格较单位净值 <b>折价 ' + safe(Math.abs(v.premium)) + '%</b>。折价既可能反映抛压或流动性折价，'
+          + '也隐含“场外申赎套利”空间（折价买入、按净值赎回）。';
+      } else {
+        h += '场内价格紧贴单位净值，折溢价处于中性区间，场内价格基本反映净值。';
+      }
+      h += 'ETF 的场内估值核心在于<strong>折溢价</strong>，而非传统 PE/PB——折溢价直接决定你是用净值还是溢价买入一篮子股票。'
+        + '本项评分以“每 1% 溢价扣 6 分”的保守口径给出。';
+      h += '</div></div>';
+    }
+    return panel('05', '估值分析', 'ETF 场内估值以折溢价为核心（未含费率数据）', h);
+  }
+
+  function renderETF(res, raw, stamp) {
+    const q = raw.quote;
+    const profile = raw.etfProfile || null;
+    let html = '';
+    html += etfHead(q, profile, stamp);
+    html += verdict(res.summary);
+    html += scoreCard(res.summary, '权重：基本盘42% 估值20% 技术15% 资金10% 风险13%');
+    html += fundamentalETF(res.fundamental);
+    html += valuationETF(res.valuation, q, profile);
+    html += technical(res.technical, raw.kline, q);
+    html += capital(res.capital);
+    html += news(raw.announcements, raw.research);
+    html += risks(res.risks);
+    html += conditions(res.conditions);
+    html += sources(raw._sources || [], stamp);
+    html += disclaimer(stamp);
+    return html;
+  }
+
   /* ---------- 主渲染 ---------- */
   function renderAll(res, raw, stamp) {
     const q = raw.quote;
@@ -470,6 +611,9 @@
     head: head,                 // 供「刷新行情」局部重绘头部
     capitalBody: capitalBody,   // 供「刷新行情」局部重绘资金面
     capitalNote: capitalNote,
+    // ETF 分析（新增）
+    renderETF: renderETF,
+    etfHead: etfHead,           // 供「刷新行情」局部重绘 ETF 头部
     // 以下为对比模块追加导出（不改动单股分析既有逻辑）：
     esc: esc, cls: cls, sign: sign, money: money, pct: pct, safe: safe,
     panel: panel, mt: mt,

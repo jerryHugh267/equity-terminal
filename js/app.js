@@ -126,7 +126,7 @@
   }
 
   /* ---------- 进度 ---------- */
-  const STEPS = [
+  let STEPS = [
     { k: 'quote', label: '行情快照' },
     { k: 'profile', label: '公司概况' },
     { k: 'finance', label: '财务报表' },
@@ -164,6 +164,25 @@
     result.hidden = true; result.innerHTML = '';
     progSec.hidden = false;
     progFill.style.width = '0%'; progPct.textContent = '0%';
+    const isETF = stock.kind === 'etf';
+    STEPS = isETF ? [
+      { k: 'quote', label: '行情快照' },
+      { k: 'etfProfile', label: '基金资料' },
+      { k: 'kline', label: 'K线技术' },
+      { k: 'fundFlow', label: '资金流向' },
+      { k: 'announcements', label: '公告' },
+      { k: 'research', label: '研报评级' }
+    ] : [
+      { k: 'quote', label: '行情快照' },
+      { k: 'profile', label: '公司概况' },
+      { k: 'finance', label: '财务报表' },
+      { k: 'composition', label: '业务结构' },
+      { k: 'valuation', label: '估值分位' },
+      { k: 'kline', label: 'K线技术' },
+      { k: 'fundFlow', label: '资金流向' },
+      { k: 'announcements', label: '公告' },
+      { k: 'research', label: '研报评级' }
+    ];
     progTitle.textContent = '正在采集 ' + stock.name + '（' + stock.code + '）数据…';
     initSteps();
 
@@ -172,17 +191,29 @@
     const secucode = API.toSecucode(secid, code);
     const t0 = stamp();
 
-    const jobs = {
-      quote: API.quote(secid),
-      profile: API.profile(secucode),
-      finance: API.finance(secucode, 24),
-      composition: API.composition(secucode),
-      valuation: API.valuation(code, 1250),
-      kline: API.kline(secid, 260),
-      fundFlow: API.fundFlow(secid),
-      announcements: API.announcements(code, 25),
-      research: API.research(code)
-    };
+    let jobs;
+    if (isETF) {
+      jobs = {
+        quote: API.quote(secid),
+        etfProfile: API.etfProfile(code),
+        kline: API.kline(secid, 260),
+        fundFlow: API.fundFlow(secid),
+        announcements: API.announcements(code, 25),
+        research: API.research(code)
+      };
+    } else {
+      jobs = {
+        quote: API.quote(secid),
+        profile: API.profile(secucode),
+        finance: API.finance(secucode, 24),
+        composition: API.composition(secucode),
+        valuation: API.valuation(code, 1250),
+        kline: API.kline(secid, 260),
+        fundFlow: API.fundFlow(secid),
+        announcements: API.announcements(code, 25),
+        research: API.research(code)
+      };
+    }
 
     const raw = {}, srcMeta = [];
     const keys = Object.keys(jobs);
@@ -205,7 +236,14 @@
       progFill.style.width = '96%'; progPct.textContent = '96%';
 
       // 数据来源清单（如实标注实际命中的接口与厂商）
-      const API_MAP = {
+      const API_MAP = isETF ? {
+        quote: '腾讯行情 · qt.gtimg.cn',
+        etfProfile: '东方财富 · fund.eastmoney.com/pingzhongdata(基金全景)',
+        kline: '东方财富 · push2his /api/qt/stock/kline/get（前复权）',
+        fundFlow: '主力资金（降级链：新浪财经 → 东方财富）',
+        announcements: '东方财富 · np-anotice-stock /security/ann',
+        research: '东方财富 · reportapi /report/list'
+      } : {
         quote: '腾讯行情 · qt.gtimg.cn',
         profile: '东方财富 · datacenter-web /RPT_F10_BASIC_ORGINFO',
         finance: '东方财富 · datacenter-web /RPT_F10_FINANCE_MAINFINADATA',
@@ -216,7 +254,11 @@
         announcements: '东方财富 · np-anotice-stock /security/ann',
         research: '东方财富 · reportapi /report/list'
       };
-      const NAME_MAP = {
+      const NAME_MAP = isETF ? {
+        quote: '行情快照（盘中实时）', etfProfile: 'ETF基金资料(规模/净值/经理/跟踪误差)',
+        kline: '日K线(前复权)', fundFlow: '主力资金流向',
+        announcements: '基金/公司公告', research: '券商研报与评级'
+      } : {
         quote: '行情快照（盘中实时）', profile: '公司概况', finance: '财务主要指标',
         composition: '主营业务构成', valuation: '估值历史序列(PE/PB)',
         kline: '日K线(前复权)', fundFlow: '主力资金流向',
@@ -243,9 +285,9 @@
       setTimeout(function () {
         try {
           errBox.hidden = true;   // 防御：成功渲染时确保错误提示已隐藏
-          const res = Analyzer.run(raw);
-          result.innerHTML = Render.all(res, raw, t0);
-          ctx = { secid: secid, raw: raw, res: res };
+          const res = isETF ? Analyzer.runETF(raw) : Analyzer.run(raw);
+          result.innerHTML = isETF ? Render.renderETF(res, raw, t0) : Render.all(res, raw, t0);
+          ctx = { secid: secid, raw: raw, res: res, isETF: isETF };
           bindRefresh();
           progFill.style.width = '100%'; progPct.textContent = '100%';
           progTitle.textContent = '分析完成';
@@ -300,14 +342,16 @@
       if (nff) ctx.raw.fundFlow = nff;
 
       // 纯本地重算，不发请求
-      const res = Analyzer.run(ctx.raw);
+      const res = ctx.isETF ? Analyzer.runETF(ctx.raw) : Analyzer.run(ctx.raw);
       ctx.res = res;
 
       const q = ctx.raw.quote;
       const oldHead = document.getElementById('stockHead');
       if (oldHead && q) {
         const tmp = document.createElement('div');
-        tmp.innerHTML = Render.head(q, ctx.raw.profile, stamp(), res.valuation);
+        tmp.innerHTML = ctx.isETF
+          ? Render.etfHead(q, ctx.raw.etfProfile, stamp())
+          : Render.head(q, ctx.raw.profile, stamp(), res.valuation);
         const fresh = tmp.firstChild;
         oldHead.parentNode.replaceChild(fresh, oldHead);
         bindRefresh();               // 头部被替换，按钮需重新绑定

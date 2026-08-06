@@ -385,6 +385,65 @@
     return cmpBars('涨跌幅', items);
   }
 
+  /* ---------- 8. 净值走势（ETF/基金：单位净值 NAV 折线） ---------- */
+  function navChart(series) {
+    if (!series || series.length < 2) return '<p class="na-tip">净值序列数据不足，无法绘制走势图</p>';
+    const data = series.filter(function (d) { return d && d.x && d.y !== null && d.y !== undefined && !isNaN(d.y); });
+    if (data.length < 2) return '<p class="na-tip">净值数据不足</p>';
+
+    const W = 860, H = 250, P = { t: 22, r: 58, b: 34, l: 56 };
+    const iw = W - P.l - P.r, ih = H - P.t - P.b;
+    const ys = data.map(function (d) { return d.y; });
+    const mn = Math.min.apply(null, ys), mx = Math.max.apply(null, ys);
+    const span = (mx - mn) || 1;
+    const lo = mn - span * 0.12, hi = mx + span * 0.12;
+
+    const X = function (i) { return P.l + i / (data.length - 1) * iw; };
+    const Y = function (v) { return P.t + ih - (v - lo) / (hi - lo) * ih; };
+
+    let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">';
+    s += '<defs><linearGradient id="navg" x1="0" y1="0" x2="0" y2="1">'
+      + '<stop offset="0%" stop-color="' + C.cyan + '" stop-opacity=".28"/>'
+      + '<stop offset="100%" stop-color="' + C.cyan + '" stop-opacity="0"/></linearGradient></defs>';
+
+    for (let i = 0; i <= 4; i++) {
+      const y = P.t + ih / 4 * i, v = hi - (hi - lo) / 4 * i;
+      s += '<line x1="' + P.l + '" y1="' + y + '" x2="' + (W - P.r) + '" y2="' + y
+        + '" stroke="' + C.grid + '"/>';
+      s += '<text x="' + (P.l - 8) + '" y="' + (y + 4) + '" fill="' + C.txt
+        + '" font-size="10" text-anchor="end" font-family="monospace">' + v.toFixed(3) + '</text>';
+    }
+
+    function poly(arr, color, width) {
+      let d = '', started = false;
+      arr.forEach(function (p, i) {
+        d += (started ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(p.y).toFixed(1) + ' ';
+        started = true;
+      });
+      return d ? '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="' + width + '"></path>' : '';
+    }
+
+    let area = 'M' + X(0).toFixed(1) + ' ' + (P.t + ih);
+    data.forEach(function (d, i) { area += 'L' + X(i).toFixed(1) + ' ' + Y(d.y).toFixed(1); });
+    area += 'L' + X(data.length - 1).toFixed(1) + ' ' + (P.t + ih) + ' Z';
+    s += '<path d="' + area + '" fill="url(#navg)"/>';
+    s += poly(data, C.cyan, 1.6);
+
+    const cx = X(data.length - 1), cy = Y(data[data.length - 1].y);
+    s += '<circle cx="' + cx + '" cy="' + cy + '" r="4.5" fill="' + C.cyan + '"/>';
+    s += '<text x="' + (cx - 11) + '" y="' + (cy - 9) + '" fill="' + C.cyan
+      + '" font-size="9.5" text-anchor="end" font-family="monospace">最新 ' + data[data.length - 1].y.toFixed(4) + '</text>';
+
+    [0, Math.floor(data.length / 2), data.length - 1].forEach(function (i) {
+      s += '<text x="' + X(i) + '" y="' + (H - 12) + '" fill="' + C.txt
+        + '" font-size="9.5" text-anchor="middle" font-family="monospace">' + esc(data[i].x) + '</text>';
+    });
+    s += '</svg>';
+    return '<div class="chart-box">' + s + '<div class="chart-legend">'
+      + '<span class="lg-item"><span class="lg-dot" style="background:' + C.cyan + '"></span>单位净值(NAV)</span>'
+      + '</div></div>';
+  }
+
   global.Charts = {
     revenue: revenueChart,
     pe: peChart,
@@ -392,6 +451,7 @@
     radar: radarChart,
     radarMulti: radarMulti,
     cmpBars: cmpBars,
-    chgBars: chgBars
+    chgBars: chgBars,
+    nav: navChart
   };
 })(window);

@@ -497,8 +497,214 @@
     };
   }
 
+  /* ================= ETF 分析（场内交易型开放式指数基金） ================= */
+  /* 复用：analyzeTechnical（价量通用）、analyzeCapital（资金流通用）。
+     专属：规模/折溢价/跟踪误差/资产配置 → 基本盘；折溢价 → 估值；ETF 专属风险与条件。 */
+
+  function analyzeFundamentalETF(profile, q) {
+    const out = { score: null, items: [], notes: [] };
+    if (!profile) { out.notes.push('未获取到 ETF 基金资料（规模/净值/经理）'); return out; }
+    const price = q && q.price ? q.price : null;
+    let premium = null;
+    if (price !== null && profile.nav !== null) {
+      premium = (price - profile.nav) / profile.nav * 100;
+    }
+    out.scale = profile.scale; out.scaleMom = profile.scaleMom; out.scaleDate = profile.scaleDate;
+    out.nav = profile.nav; out.navDate = profile.navDate;
+    out.manager = profile.manager; out.mgrTenure = profile.mgrTenure; out.mgrScale = profile.mgrScale;
+    out.trackScore = profile.trackScore; out.stockPct = profile.stockPct;
+    out.trackIndex = profile.trackIndex; out.fname = profile.fname;
+    out.premium = premium;
+
+    let s = 0, max = 0; const it = out.items;
+    // 规模 30（清盘/流动性风险）
+    if (out.scale !== null) {
+      const sc = out.scale >= 100 ? 30 : out.scale >= 30 ? 24 : out.scale >= 10 ? 18 : out.scale >= 2 ? 10 : 3;
+      s += sc; max += 30;
+      it.push({ k: '基金规模', v: fmtYi(out.scale * YI), got: sc, full: 30,
+        c: out.scale >= 30 ? '规模充裕，流动性与存续风险低' : out.scale >= 2 ? '规模中等' : '规模偏小，关注流动性与清盘风险' });
+    }
+    // 折溢价 25
+    if (premium !== null) {
+      const a = Math.abs(premium);
+      const sc = a <= 1 ? 25 : a <= 3 ? 20 : a <= 5 ? 14 : a <= 10 ? 8 : 2;
+      s += sc; max += 25;
+      it.push({ k: '折溢价率', v: (premium >= 0 ? '+' : '') + safe(premium) + '%', got: sc, full: 25,
+        c: a <= 1 ? '价格贴近净值，无显著溢价/折价' : premium > 0 ? '存在溢价，留意溢价回归风险' : '小幅折价，或存套利空间' });
+    }
+    // 跟踪误差控制 20
+    if (out.trackScore !== null) {
+      const sc = out.trackScore >= 85 ? 20 : out.trackScore >= 70 ? 16 : out.trackScore >= 55 ? 12 : 6;
+      s += sc; max += 20;
+      it.push({ k: '跟踪误差控制', v: safe(out.trackScore) + ' 分', got: sc, full: 20,
+        c: out.trackScore >= 70 ? '跟踪紧密，复制效果好' : '跟踪误差控制一般' });
+    }
+    // 股票占净比 10
+    if (out.stockPct !== null) {
+      const sc = out.stockPct >= 90 ? 10 : out.stockPct >= 80 ? 8 : 6;
+      s += sc; max += 10;
+      it.push({ k: '股票占净比', v: pct(out.stockPct), got: sc, full: 10, c: '权益仓位高，紧密跟踪股票指数' });
+    }
+    // 规模变动 15
+    if (out.scaleMom !== null) {
+      const m = parseFloat(String(out.scaleMom).replace('%', ''));
+      let sc = 15;
+      if (m <= -40) sc = 4; else if (m <= -15) sc = 9; else if (m < 0) sc = 12; else sc = 15;
+      s += sc; max += 15;
+      it.push({ k: '规模变动(季环比)', v: (m >= 0 ? '+' : '') + safe(m) + '%', got: sc, full: 15,
+        c: m >= 0 ? '规模稳中有增' : m <= -40 ? '规模大幅萎缩，需警惕' : '规模小幅回落' });
+    }
+    out.score = max > 0 ? Math.round(s / max * 100) : null;
+    return out;
+  }
+
+  function analyzeValuationETF(profile, q, val) {
+    const out = { score: null, notes: [] };
+    let premium = null;
+    if (q && q.price !== null && profile && profile.nav !== null) {
+      premium = (q.price - profile.nav) / profile.nav * 100;
+    }
+    out.premium = premium;
+    out.curPE = (val && val[0]) ? val[0].pe : null;
+    out.curPB = (val && val[0]) ? val[0].pb : null;
+    out.asOf = (val && val[0]) ? val[0].date : (profile ? profile.navDate : null);
+    out.hasValSeries = !!(val && val.length);
+    // ETF 估值核心=折溢价：每 1% 溢价扣 6 分
+    if (premium !== null) {
+      const a = Math.abs(premium);
+      out.score = Math.round(clamp(100 - a * 6, 0, 100));
+      out.level = premium > 3 ? '溢价偏高' : premium > 0 ? '小幅溢价' : premium > -3 ? '贴近净值' : '折价';
+    } else {
+      out.notes.push('折溢价数据不足，无法评估场内价格相对净值的偏离');
+    }
+    return out;
+  }
+
+  function buildRisksETF(fund, val, tech, q, profile) {
+    const risks = [];
+    if (fund.premium !== null) {
+      const a = Math.abs(fund.premium);
+      if (fund.premium > 5) {
+        risks.push({ type: '估值', level: fund.premium > 10 ? '高' : '中',
+          desc: '场内价格较净值溢价 ' + safe(fund.premium) + '%，存在溢价回归风险，高位买入可能承受价格向净值靠拢的回撤',
+          trigger: '触发信号：溢价率由正转负或快速收敛至 0 附近' });
+      } else if (fund.premium < -5) {
+        risks.push({ type: '估值', level: '中',
+          desc: '场内价格较净值折价 ' + safe(Math.abs(fund.premium)) + '%，虽可能隐含套利空间，也反映抛压或流动性折价',
+          trigger: '触发信号：折价持续扩大' });
+      } else {
+        risks.push({ type: '估值', level: '低',
+          desc: '折溢价率 ' + safe(fund.premium) + '%，价格紧贴净值，估值层面无显著偏离',
+          trigger: '需关注：溢价率突破 5% 即触发回归风险' });
+      }
+    } else {
+      risks.push({ type: '估值', level: '中', desc: '折溢价数据未获取，无法判断场内价格相对净值的偏离', trigger: '建议人工核对场内价格与基金净值' });
+    }
+    if (fund.scale !== null) {
+      if (fund.scale < 2) {
+        risks.push({ type: '经营', level: '高',
+          desc: '基金规模仅 ' + safe(fund.scale) + '亿，规模过小，日常流动性偏弱且面临清盘（迷你基金）风险',
+          trigger: '触发信号：规模跌破 0.5 亿或日均成交额大幅萎缩' });
+      } else if (fund.scale < 10) {
+        risks.push({ type: '经营', level: '中',
+          desc: '基金规模 ' + safe(fund.scale) + '亿，流动性一般，大额申赎可能冲击价格',
+          trigger: '触发信号：单日成交额持续低于 5000 万' });
+      } else {
+        risks.push({ type: '经营', level: '低',
+          desc: '基金规模 ' + safe(fund.scale) + '亿，规模充裕，流动性与存续风险低',
+          trigger: '需跟踪：规模季环比大幅下滑' });
+      }
+    } else {
+      risks.push({ type: '经营', level: '中', desc: '基金规模未获取，流动性风险无法评估', trigger: '建议核对基金最新规模' });
+    }
+    if (fund.trackScore !== null && fund.trackScore < 55) {
+      risks.push({ type: '经营', level: '中',
+        desc: '跟踪误差控制评分仅 ' + safe(fund.trackScore) + '，指数复制效果一般，超额偏离可能拖累收益',
+        trigger: '触发信号：跟踪误差评分持续低于 50' });
+    }
+    if (fund.stockPct !== null && fund.stockPct < 90) {
+      risks.push({ type: '经营', level: '低',
+        desc: '股票占净比 ' + pct(fund.stockPct) + '，含一定现金/债券仓位，属抽样复制或应对申赎的常规配置',
+        trigger: '需关注：股票仓位过低可能放大跟踪偏离' });
+    }
+    const idx = fund.trackIndex || '标的指数';
+    risks.push({ type: '政策', level: '中',
+      desc: '跟踪「' + (idx || '未获取') + '」，受该指数成份股所在行业监管、产业政策与宏观景气度影响；若指数含单一行业权重过高，行业政策变化会集中传导',
+      trigger: '需持续跟踪：跟踪指数编制调整、成份股行业政策变化' });
+    return risks;
+  }
+
+  function buildConditionsETF(tech, val, fund, q) {
+    const c = []; const price = q && q.price;
+    if (fund.premium !== null && fund.premium > 0) {
+      c.push({ cond: '场内溢价率由当前 +' + safe(fund.premium) + '% 继续扩大至 10% 以上',
+        then: '溢价回归风险快速累积，价格向净值靠拢的回撤概率上升，宜回避追高' });
+    }
+    if (fund.scale !== null) {
+      c.push({ cond: '基金规模由当前 ' + safe(fund.scale) + '亿 季环比下滑超过 40%',
+        then: '流动性与存续风险上升，需重新评估该 ETF 的可投资性' });
+    }
+    if (tech.support && price) {
+      c.push({ cond: '价格有效跌破关键支撑 ' + safe(tech.support) + ' 元',
+        then: '原有上行结构破坏，趋势转弱，转为防守观察' });
+    }
+    if (tech.ma60) {
+      c.push({ cond: '收盘价连续 3 日运行于 60 日均线 ' + safe(tech.ma60) + ' 之下',
+        then: '中期趋势走坏信号，需重新评估持有逻辑' });
+    }
+    if (val.premium !== null) {
+      c.push({ cond: '溢价率回落至 0 附近且标的指数基本面无恶化',
+        then: '价格紧贴净值、无泡沫，属于价格先跌情形，值得重点跟踪' });
+    }
+    return c;
+  }
+
+  function summarizeETF(fund, val, tech, cap, risks, q, profile) {
+    const parts = [
+      { k: '基本盘(规模/折溢价/跟踪)', v: fund.score, w: 0.42 },
+      { k: '估值(折溢价)', v: val.score, w: 0.20 },
+      { k: '技术面', v: tech.score, w: 0.15 },
+      { k: '资金面', v: cap.score, w: 0.10 },
+      { k: '风险', v: riskScore(risks), w: 0.13 }
+    ];
+    let sum = 0, wsum = 0;
+    parts.forEach(function (p) { if (p.v !== null && p.v !== undefined) { sum += p.v * p.w; wsum += p.w; } });
+    const total = wsum > 0 ? Math.round(sum / wsum) : null;
+    let rating, cls;
+    if (total === null) { rating = '数据不足'; cls = 'r-neut'; }
+    else if (total >= 75) { rating = '配置价值占优'; cls = 'r-bull'; }
+    else if (total >= 62) { rating = '中性偏积极'; cls = 'r-mild'; }
+    else if (total >= 48) { rating = '中性'; cls = 'r-neut'; }
+    else { rating = '偏谨慎'; cls = 'r-bear'; }
+    const nm = (q && q.name) || (profile && profile.fname) || '该ETF';
+    const bits = [];
+    bits.push(nm + (profile && profile.trackIndex ? ('（跟踪' + profile.trackIndex + '）') : ''));
+    if (fund.scale !== null) bits.push('规模 ' + safe(fund.scale) + '亿');
+    if (fund.premium !== null) bits.push('折溢价 ' + (fund.premium >= 0 ? '+' : '') + safe(fund.premium) + '%');
+    if (fund.trackScore !== null) bits.push('跟踪误差控制 ' + safe(fund.trackScore) + '分');
+    bits.push('技术面' + tech.trend);
+    const highRisk = risks.filter(function (r) { return r.level === '高'; });
+    const keyRisk = highRisk.length ? highRisk[0]
+      : risks.filter(function (r) { return r.level === '中'; })[0] || risks[0];
+    const verdict = bits.join('，') + '；综合评分 ' + (total === null ? '不可计算' : total + ' 分')
+      + '，最需关注的是' + (keyRisk ? keyRisk.type + '风险' : '外部环境变化') + '。';
+    return { total: total, rating: rating, cls: cls, parts: parts, verdict: verdict, keyRisk: keyRisk };
+  }
+
+  function runETF(raw) {
+    const fund = analyzeFundamentalETF(raw.etfProfile, raw.quote);
+    const val = analyzeValuationETF(raw.etfProfile, raw.quote, raw.valuation);
+    const tech = analyzeTechnical(raw.kline, raw.quote);
+    const cap = analyzeCapital(raw.fundFlow, raw.quote, raw.kline);
+    const risks = buildRisksETF(fund, val, tech, raw.quote, raw.etfProfile);
+    const conds = buildConditionsETF(tech, val, fund, raw.quote);
+    const sum = summarizeETF(fund, val, tech, cap, risks, raw.quote, raw.etfProfile);
+    if (raw.etfProfile && raw.etfProfile.navSeries) fund.navSeries = raw.etfProfile.navSeries;
+    return { fundamental: fund, valuation: val, technical: tech, capital: cap, risks: risks, conditions: conds, summary: sum, isETF: true };
+  }
+
   global.Analyzer = {
-    run: run, fmtYi: fmtYi, pct: pct, safe: safe,
+    run: run, runETF: runETF, fmtYi: fmtYi, pct: pct, safe: safe,
     percentile: percentile, avg: avg, ma: ma
   };
 })(window);

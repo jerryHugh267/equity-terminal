@@ -85,11 +85,13 @@
         const nameL = name.toLowerCase();
         const codeL = code.toLowerCase();
 
-        // 1) 仅保留 A 股个股（本终端为单股深度分析，A 股分析管线不支持港股/基金/可转债/B 股）
+        // 1) 仅保留 A 股品种（不支持港股/B股/可转债）；场内交易型 ETF/LOF 放行并标记 kind='etf'
         const isASH = prefix === '1' || prefix === '0';
         const isB = /B股/.test(typeName);
-        const isFund = /ETF|LOF|基金|指数|可转债/.test(typeName);
-        if (!isASH || isB || isFund) return;
+        const isConvertible = /可转债/.test(typeName);
+        const isETF = /ETF|LOF|交易型|场内|指数基金/.test(typeName);
+        if (!isASH || isB || isConvertible) return;
+        const kind = isETF ? 'etf' : 'stock';
 
         // 2) 评分：市场层级为主排序键，名称/代码匹配度为次级微调（越小越靠前）
         //    沪市主板(0) < 深市(100)，保证"平安"优先中国平安(沪601318)而非平安银行(深000001)
@@ -109,6 +111,7 @@
             name: name,
             secid: secid,                 // 形如 "1.600519"
             market: typeName,
+            kind: kind,                   // 'stock' | 'etf'
             classify: d.Classify || '',
             unified: d.UnifiedCode || code
           }
@@ -496,6 +499,105 @@
     return isNaN(x) ? null : x;
   }
 
+  /** 毫秒时间戳 → YYYY-MM-DD */
+  function tsToDate(ts) {
+    if (!ts) return null;
+    const d = new Date(Number(ts));
+    const p = function (n) { return n < 10 ? '0' + n : '' + n; };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+  /** 从基金名称粗略提取跟踪指数/标的（去除公司名与品种后缀）；失败回退原名 */
+  const FUND_COYS = ['华泰柏瑞', '华夏', '易方达', '南方', '嘉实', '博时', '银华', '广发', '汇添富', '天弘',
+    '富国', '国泰', '华安', '招商', '工银瑞信', '平安', '鹏华', '融通', '大成', '建信', '中欧', '诺安',
+    '景顺长城', '兴全', '万家', '前海开源', '华宝', '国联安', '申万菱信', '汇丰晋信', '光大保德信'];
+  function deriveIndex(fname) {
+    if (!fname) return null;
+    let s = fname;
+    FUND_COYS.forEach(function (c) { s = s.split(c).join(''); });
+    s = s.replace(/(ETF联接|联接|ETF|LOF|指数|交易型开放式|开放式|混合型|股票型|A|C|母基金|分级)/g, '').trim();
+    return s || fname;
+  }
+
+  /** 加载东财基金全景数据（pingzhongdata，script 全局变量，机制同腾讯行情，浏览器端稳定） */
+  function loadPingzhong(code, timeout) {
+    timeout = timeout || 15000;
+    return new Promise(function (resolve, reject) {
+      const s = document.createElement('script');
+      let timer = null;
+      function cleanup() { clearTimeout(timer); if (s.parentNode) s.parentNode.removeChild(s); }
+      function has() { return global.Data_netWorthTrend || global.Data_fundInfo; }
+      function check() { if (has()) { cleanup(); resolve(); return true; } return false; }
+      if (check()) return;
+      timer = setTimeout(function () { cleanup(); reject(new Error('基金数据加载超时')); }, timeout);
+      s.onload = function () { if (!check()) { cleanup(); reject(new Error('基金数据未生成')); } };
+      s.onerror = function () { cleanup(); reject(new Error('基金数据请求失败')); };
+      s.src = 'https://fund.eastmoney.com/pingzhongdata/' + code + '.js';
+      document.head.appendChild(s);
+    });
+  }
+
+  /** ETF 基础资料：规模/净值(折溢价)/经理/跟踪误差评分/资产配置/名称(跟踪标的) */
+  function etfProfile(code) {
+    return loadPingzhong(code, 15000).then(function () {
+      const g = global;
+      const out = {
+        scale: null, scaleDate: null, scaleMom: null,
+        nav: null, navDate: null, navSeries: [],
+        manager: null, mgrTenure: null, mgrScale: null,
+        trackScore: null, stockPct: null, fname: null, trackIndex: null
+      };
+      try {
+        const fs = g.Data_fluctuationScale;
+        if (fs && fs.series && fs.series.length) {
+          const last = fs.series[fs.series.length - 1];
+          out.scale = num(last.y);
+          out.scaleDate = (fs.categories && fs.categories[fs.categories.length - 1]) || null;
+          out.scaleMom = last.mom || null;
+        }
+      } catch (e) {}
+      try {
+        const nw = g.Data_netWorthTrend;
+        if (nw && nw.length) {
+          const last = nw[nw.length - 1];
+          out.nav = num(last.y);
+          out.navDate = tsToDate(last.x);
+          out.navSeries = nw.slice(-120).map(function (r) { return { x: tsToDate(r.x), y: num(r.y) }; });
+        }
+      } catch (e) {}
+      try {
+        const fm = g.Data_currentFundManager;
+        if (fm && fm.length) {
+          out.manager = fm[0].name || null;
+          out.mgrTenure = fm[0].workTime || null;
+          // fundSize 形如 "2372.40亿(31只基金)"，仅提取前导数值（亿元）
+          const fs = fm[0].fundSize;
+          out.mgrScale = fs ? parseFloat(String(fs).replace(/[^0-9.]/g, '')) : null;
+        }
+      } catch (e) {}
+      try {
+        const pe = g.Data_performanceEvaluation;
+        if (pe && pe.categories && pe.data) {
+          const i = pe.categories.indexOf('跟踪误差');
+          if (i >= 0) out.trackScore = num(pe.data[i]);
+        }
+      } catch (e) {}
+      try {
+        const aa = g.Data_assetAllocation;
+        if (aa && aa.series) {
+          const s = aa.series.filter(function (x) { return /股票占净比/.test(x.name); })[0];
+          if (s && s.data && s.data.length) out.stockPct = num(s.data[s.data.length - 1]);
+        }
+      } catch (e) {}
+      try {
+        const gt = g.Data_grandTotal;
+        if (gt && gt.length) out.fname = gt[0].name || null;
+      } catch (e) {}
+      out.trackIndex = deriveIndex(out.fname);
+      return out;
+    }).catch(function () { return null; });
+  }
+
   /** 把 secid("1.600519") 转成 SECUCODE("600519.SH") */
   function toSecucode(secid, code) {
     const mk = String(secid).split('.')[0];
@@ -517,6 +619,7 @@
     research: research,
     profile: profile,
     composition: composition,
+    etfProfile: etfProfile,
     toSecucode: toSecucode,
     toTencentSymbol: toTencentSymbol
   };
